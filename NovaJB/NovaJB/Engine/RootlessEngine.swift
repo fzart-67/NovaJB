@@ -1,11 +1,6 @@
 import Foundation
 
 /// Управление УЖЕ активной rootless-средой `/var/jb`.
-///
-/// Активацию (эксплуатацию ядра) этот класс не выполняет и не должен:
-/// `activate` намеренно бросает `.unsupported`. Чтобы запускать джейлбрейк из приложения,
-/// реализуйте `JailbreakEngineProtocol` поверх открытого движка (например, Dopamine, MIT)
-/// и подставьте его в `AppState.makeDefaultEngine()`.
 struct RootlessEngine: JailbreakEngineProtocol {
     let displayName = "Rootless /var/jb"
 
@@ -72,7 +67,6 @@ struct RootlessEngine: JailbreakEngineProtocol {
     }
 
     /// Выключение = переименование `X.dylib` → `X.dylib.disabled` от имени root через `mv`.
-    /// (FileManager.moveItem из процесса mobile получает Permission Denied в /var/jb.)
     func setTweak(filename: String, enabled: Bool) async throws {
         try requireActive()
         guard !filename.contains("/"), filename.hasSuffix(".dylib") else {
@@ -99,15 +93,14 @@ struct RootlessEngine: JailbreakEngineProtocol {
         let result = try await ProcessRunner.runAsync(
             Paths.logTool, ["show", "--last", "5m", "--style", "compact"])
         guard result.ok else { throw EngineError.unsupported(String(localized: "err.noLogTool")) }
-        let lines = result.output.split(separator: "
-", omittingEmptySubsequences: true).map(String.init)
+        let lines = result.output.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
         return Array(lines.suffix(maxLines))
     }
 
     func crashReports() async throws -> [CrashReport] {
         let fm = FileManager.default
         let files = (try? fm.contentsOfDirectory(atPath: Paths.crashDir)) ?? []
-        let pattern = try NSRegularExpression(pattern: #"/DynamicLibraries/([^"\\s/]+\.dylib)"#)
+        let pattern = try NSRegularExpression(pattern: #"/DynamicLibraries/([^"\\\s/]+\.dylib)"#)
 
         var reports: [CrashReport] = []
         for file in files where file.hasSuffix(".ips") {
@@ -133,16 +126,13 @@ struct RootlessEngine: JailbreakEngineProtocol {
     func changePassword(user: String, newPassword: String) async throws {
         try requireActive()
         guard ["root", "mobile"].contains(user) else { throw EngineError.failed("Неизвестный пользователь") }
-        guard newPassword.count >= 6, !newPassword.contains("
-") else {
+        guard newPassword.count >= 6, !newPassword.contains("\n") else {
             throw EngineError.failed("Недопустимый пароль")
         }
-        let r = try await ProcessRunner.runAsync(Paths.pw, ["usermod", user, "-h", "0"], stdin: newPassword + "
-")
+        let r = try await ProcessRunner.runAsync(Paths.pw, ["usermod", user, "-h", "0"], stdin: newPassword + "\n")
         guard r.ok else { throw EngineError.failed(r.output.trimmingCharacters(in: .whitespacesAndNewlines)) }
     }
 
-    /// Безопасная очистка: только кэш пакетного менеджера (`apt-get clean`).
     func clearCaches() async throws -> String {
         try requireActive()
         let r = try await ProcessRunner.runAsync(Paths.aptGet, ["clean"])
@@ -150,7 +140,6 @@ struct RootlessEngine: JailbreakEngineProtocol {
         return String(localized: "msg.aptCleaned")
     }
 
-    /// Передаёт скорость анимаций в компаньон-твик NovaJBCompanion через общий plist.
     func setAnimationSpeed(_ speed: Double) async throws {
         try requireActive()
         CompanionPrefsBridge.saveSingleValue(key: "animationSpeed", value: speed)

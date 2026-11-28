@@ -266,20 +266,10 @@ private struct IPhoneXIslandPreview: View {
             .padding(.top, 26)
             .padding(.bottom, 6)
             .frame(width: 174)
-            .background(Color.black, in: UnevenRoundedRectangle(
-                topLeadingRadius: 0,
-                bottomLeadingRadius: 18,
-                bottomTrailingRadius: 18,
-                topTrailingRadius: 0
-            ))
+            .background(Color.black, in: NotchShape())
             .overlay(
-                UnevenRoundedRectangle(
-                    topLeadingRadius: 0,
-                    bottomLeadingRadius: 18,
-                    bottomTrailingRadius: 18,
-                    topTrailingRadius: 0
-                )
-                .strokeBorder(config.showGlowBorder ? accent.opacity(0.55) : Color.white.opacity(0.14), lineWidth: 1)
+                NotchShape()
+                    .stroke(config.showGlowBorder ? accent.opacity(0.55) : Color.white.opacity(0.14), lineWidth: 1)
             )
         }
     }
