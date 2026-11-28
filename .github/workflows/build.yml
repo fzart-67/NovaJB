@@ -1,69 +1,155 @@
-name: Build NovaJB (TrollStore IPA + Companion DEB)
+import Foundation
 
-on:
-  push:
-  workflow_dispatch:
+/// Управление УЖЕ активной rootless-средой `/var/jb`.
+struct RootlessEngine: JailbreakEngineProtocol {
+    let displayName = "Rootless /var/jb"
 
-jobs:
-  build-ipa:
-    name: Build NovaJB-TrollStore.ipa
-    runs-on: macos-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+    private static let disabledSuffix = ".disabled"
 
-      - name: Install XcodeGen & ldid
-        run: brew install xcodegen ldid
+    // MARK: Состояние
 
-      - name: Generate Xcode project
-        working-directory: NovaJB
-        run: xcodegen generate
+    func currentState() async -> EngineState {
+        let fm = FileManager.default
+        let active = fm.fileExists(atPath: Paths.jbRoot) && fm.isExecutableFile(atPath: Paths.sbreload)
+        return active ? .jailbroken : .notJailbroken
+    }
 
-      - name: Build NovaJB.app (iOS arm64, unsigned)
-        working-directory: NovaJB
-        run: |
-          xcodebuild \
-            -project NovaJB.xcodeproj \
-            -scheme NovaJB \
-            -configuration Release \
-            -sdk iphoneos \
-            -arch arm64 \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CONFIGURATION_BUILD_DIR="$PWD/build/Release-iphoneos" \
-            build
+    func activate(mode: LaunchMode, log: @escaping @Sendable (String) -> Void) async throws -> EngineState {
+        throw EngineError.unsupported(String(localized: "err.noActivation"))
+    }
 
-      - name: Sign with TrollStore entitlements & package IPA
-        working-directory: NovaJB
-        run: |
-          APP_PATH="$PWD/build/Release-iphoneos/NovaJB.app"
-          ldid -S"$PWD/NovaJB/Resources/entitlements.plist" "$APP_PATH/NovaJB"
-          mkdir -p Payload
-          cp -R "$APP_PATH" Payload/
-          zip -qr NovaJB-TrollStore.ipa Payload
+    func deactivate(log: @escaping @Sendable (String) -> Void) async throws -> EngineState {
+        throw EngineError.unsupported(String(localized: "err.noActivation"))
+    }
 
-      - name: Upload NovaJB-TrollStore.ipa
-        uses: actions/upload-artifact@v4
-        with:
-          name: NovaJB-TrollStore-IPA
-          path: NovaJB/NovaJB-TrollStore.ipa
+    // MARK: Действия
 
-  build-companion-deb:
-    name: Build NovaJBCompanion.deb (Rootless)
-    runs-on: macos-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+    func respring() async throws {
+        try requireActive()
+        _ = try await ProcessRunner.runAsync(Paths.sbreload)
+    }
 
-      - name: Setup Theos
-        uses: theos/setup-theos@v2
+    func userspaceReboot() async throws {
+        try requireActive()
+        _ = try await ProcessRunner.runAsync(Paths.launchctl, ["reboot", "userspace"])
+    }
 
-      - name: Build rootless .deb
-        working-directory: NovaJB/CompanionTweak
-        run: make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
+    func setHidden(_ hidden: Bool) async throws {
+        throw EngineError.unsupported(String(localized: "err.needsEngine"))
+    }
 
-      - name: Upload Companion .deb
-        uses: actions/upload-artifact@v4
-        with:
-          name: NovaJBCompanion-DEB
-          path: NovaJB/CompanionTweak/packages/*.deb
+    func setSSH(enabled: Bool) async throws {
+        try requireActive()
+        let result = try await ProcessRunner.runAsync(
+            Paths.launchctl, [enabled ? "load" : "unload", "-w", Paths.sshdPlist])
+        guard result.ok else { throw EngineError.failed(result.output.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    }
+
+    // MARK: Твики
+
+    func listTweaks() async throws -> [Tweak] {
+        try requireActive()
+        let fm = FileManager.default
+        let files = try fm.contentsOfDirectory(atPath: Paths.tweaksDir)
+        var result: [Tweak] = []
+        for file in files {
+            let enabled: Bool
+            let base: String
+            if file.hasSuffix(".dylib") {
+                enabled = true; base = file
+            } else if file.hasSuffix(".dylib" + Self.disabledSuffix) {
+                enabled = false; base = String(file.dropLast(Self.disabledSuffix.count))
+            } else { continue }
+            let name = String(base.dropLast(".dylib".count))
+            result.append(Tweak(name: name, filename: base, enabled: enabled))
+        }
+        return result.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    func setTweak(filename: String, enabled: Bool) async throws {
+        try requireActive()
+        guard !filename.contains("/"), filename.hasSuffix(".dylib") else {
+            throw EngineError.failed("Некорректное имя твика")
+        }
+        let on = Paths.tweaksDir + "/" + filename
+        let off = on + Self.disabledSuffix
+        let fm = FileManager.default
+        let mvPath = fm.isExecutableFile(atPath: Paths.mv) ? Paths.mv : "/bin/mv"
+
+        if enabled, fm.fileExists(atPath: off) {
+            let r = try await ProcessRunner.runAsync(mvPath, [off, on])
+            guard r.ok else { throw EngineError.failed(r.output.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        } else if !enabled, fm.fileExists(atPath: on) {
+            let r = try await ProcessRunner.runAsync(mvPath, [on, off])
+            guard r.ok else { throw EngineError.failed(r.output.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        }
+    }
+
+    // MARK: Диагностика
+
+    func readSystemLog(maxLines: Int) async throws -> [String] {
+        try requireActive()
+        let result = try await ProcessRunner.runAsync(
+            Paths.logTool, ["show", "--last", "5m", "--style", "compact"])
+        guard result.ok else { throw EngineError.unsupported(String(localized: "err.noLogTool")) }
+        let lines = result.output.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+        return Array(lines.suffix(maxLines))
+    }
+
+    func crashReports() async throws -> [CrashReport] {
+        let fm = FileManager.default
+        let files = (try? fm.contentsOfDirectory(atPath: Paths.crashDir)) ?? []
+        let pattern = try NSRegularExpression(pattern: #"/DynamicLibraries/([^"\\\s/]+\.dylib)"#)
+
+        var reports: [CrashReport] = []
+        for file in files where file.hasSuffix(".ips") {
+            let path = Paths.crashDir + "/" + file
+            let attrs = try? fm.attributesOfItem(atPath: path)
+            let date = (attrs?[.modificationDate] as? Date) ?? .distantPast
+            guard let handle = FileHandle(forReadingAtPath: path) else { continue }
+            let data = handle.readData(ofLength: 2_000_000)
+            try? handle.close()
+            let text = String(decoding: data, as: UTF8.self)
+
+            let ns = text as NSString
+            var found = Set<String>()
+            for m in pattern.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+                found.insert(ns.substring(with: m.range(at: 1)))
+            }
+            let process = file.components(separatedBy: "-20").first ?? file
+            reports.append(CrashReport(fileName: file, date: date, process: process, culprits: found.sorted()))
+        }
+        return Array(reports.sorted { $0.date > $1.date }.prefix(30))
+    }
+
+    func changePassword(user: String, newPassword: String) async throws {
+        try requireActive()
+        guard ["root", "mobile"].contains(user) else { throw EngineError.failed("Неизвестный пользователь") }
+        guard newPassword.count >= 6, !newPassword.contains("\n") else {
+            throw EngineError.failed("Недопустимый пароль")
+        }
+        let r = try await ProcessRunner.runAsync(Paths.pw, ["usermod", user, "-h", "0"], stdin: newPassword + "\n")
+        guard r.ok else { throw EngineError.failed(r.output.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    }
+
+    func clearCaches() async throws -> String {
+        try requireActive()
+        let r = try await ProcessRunner.runAsync(Paths.aptGet, ["clean"])
+        guard r.ok else { throw EngineError.failed(r.output.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        return String(localized: "msg.aptCleaned")
+    }
+
+    func setAnimationSpeed(_ speed: Double) async throws {
+        try requireActive()
+        CompanionPrefsBridge.saveSingleValue(key: "animationSpeed", value: speed)
+    }
+
+    // MARK: Вспомогательное
+
+    private func requireActive() throws {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: Paths.jbRoot), fm.isExecutableFile(atPath: Paths.sbreload) else {
+            throw EngineError.notActive
+        }
+    }
+}
