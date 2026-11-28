@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- Только для установки через TrollStore (подпись ldid -Sentitlements.plist).
+         Для сборки под симулятор и обычную подпись Xcode этот файл НЕ используется. -->
+    <key>platform-application</key>
+    <true/>
+    <key>com.apple.private.security.no-sandbox</key>
+    <true/>
+    <key>com.apple.private.security.no-container</key>
+    <true/>
+    <!-- Запуск дочерних процессов от имени root (posix_spawnattr_set_persona_*) -->
+    <key>com.apple.private.persona-mgmt</key>
+    <true/>
+    <key>com.apple.private.security.container-required</key>
+    <false/>
+</dict>
+</plist>

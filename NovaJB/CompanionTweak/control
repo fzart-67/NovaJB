@@ -1,0 +1,9 @@
+Package: com.example.novajb.companion
+Name: NovaJBCompanion
+Version: 0.2.0
+Architecture: iphoneos-arm64
+Description: Dynamic Island (notch-hugging + timer + status bar guard) & 20 built-in tweaks for NovaJB on iPhone X (iOS 16 rootless).
+Maintainer: NovaJB
+Author: NovaJB
+Section: Tweaks
+Depends: mobilesubstrate (>= 0.9.5000)

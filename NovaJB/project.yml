@@ -1,0 +1,29 @@
+name: NovaJB
+options:
+  bundleIdPrefix: com.example
+  developmentLanguage: ru
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  NovaJB:
+    type: application
+    platform: iOS
+    sources:
+      - path: NovaJB
+        excludes:
+          - Resources/entitlements.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.novajb
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_CFBundleDisplayName: NovaJB
+        INFOPLIST_KEY_NSFaceIDUsageDescription: "Защита доступа к настройкам NovaJB"
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
+        # Сборка без подписи: entitlements навешивает ldid (см. README).
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
+        # Для работы на MockJailbreakEngine на устройстве раскомментируйте:
+        # SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MOCK"
