@@ -1,0 +1,57 @@
+name: Build NovaJB (TrollStore IPA + Companion DEB)
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    name: Build NovaJB-TrollStore.ipa
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen & ldid
+        run: brew install xcodegen ldid
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build NovaJB.app (iOS arm64, unsigned)
+        run: |
+          xcodebuild             -project NovaJB.xcodeproj             -scheme NovaJB             -configuration Release             -sdk iphoneos             -arch arm64             CODE_SIGNING_ALLOWED=NO             CODE_SIGNING_REQUIRED=NO             CONFIGURATION_BUILD_DIR="$PWD/build/Release-iphoneos"             build
+
+      - name: Sign with TrollStore entitlements & package IPA
+        run: |
+          APP_PATH="$PWD/build/Release-iphoneos/NovaJB.app"
+          ldid -S"$PWD/NovaJB/Resources/entitlements.plist" "$APP_PATH/NovaJB"
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qr NovaJB-TrollStore.ipa Payload
+
+      - name: Upload NovaJB-TrollStore.ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: NovaJB-TrollStore-IPA
+          path: NovaJB-TrollStore.ipa
+
+  build-companion-deb:
+    name: Build NovaJBCompanion.deb (Rootless)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Theos
+        uses: theos/setup-theos@v2
+
+      - name: Build rootless .deb
+        working-directory: CompanionTweak
+        run: make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
+
+      - name: Upload Companion .deb
+        uses: actions/upload-artifact@v4
+        with:
+          name: NovaJBCompanion-DEB
+          path: CompanionTweak/packages/*.deb
